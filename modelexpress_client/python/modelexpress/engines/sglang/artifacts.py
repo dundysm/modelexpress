@@ -30,7 +30,7 @@ from ...metadata.artifact_transfer import (
 )
 from ...metadata.artifact_transport import PublicationHandle
 from ...metadata.publisher import PublisherThread
-from .readiness import sglang_server_readiness
+from . import startup
 
 logger = logging.getLogger("modelexpress.engines.sglang.artifacts")
 
@@ -51,6 +51,11 @@ def install_sglang_cache_artifacts(ctx: LoadContext) -> None:
 
 def schedule_sglang_cache_artifact_publish(ctx: LoadContext) -> None:
     """Schedule publication of local SGLang artifacts after server readiness."""
+    if not envs.MX_ARTIFACT_TRANSFER:
+        return
+    if not envs.MX_ARTIFACT_READY_URL.strip() and not startup.gate.available:
+        logger.warning("No SGLang startup hook; skipping artifact publication")
+        return
     _common_artifacts.schedule_artifact_publish(
         ctx,
         lambda: _sglang_artifact_transfers(ctx),
@@ -258,6 +263,7 @@ def _triton_cache_identity(ctx: LoadContext) -> p2p_pb2.SourceIdentity:
         cuda_version=torch.version.cuda or "",
         triton_version=_common_artifacts.triton_version(),
         gpu_arch=_common_artifacts.gpu_arch(ctx.device_id),
+        compile_config_digest=envs.MX_ARTIFACT_COMPILE_CONFIG_DIGEST,
     )
     _set_extra_if_present(identity, "triton_key", _common_artifacts.triton_key())
     return identity
@@ -295,6 +301,7 @@ def _deep_gemm_cache_identity(ctx: LoadContext) -> p2p_pb2.SourceIdentity:
         backend_framework=p2p_pb2.BACKEND_FRAMEWORK_SGLANG,
         cuda_version=torch.version.cuda or "",
         gpu_arch=_common_artifacts.gpu_arch(ctx.device_id),
+        compile_config_digest=envs.MX_ARTIFACT_COMPILE_CONFIG_DIGEST,
     )
     _set_extra_if_present(
         identity,
@@ -311,6 +318,7 @@ def _tilelang_cache_identity(ctx: LoadContext) -> p2p_pb2.SourceIdentity:
         backend_framework=p2p_pb2.BACKEND_FRAMEWORK_SGLANG,
         cuda_version=torch.version.cuda or "",
         gpu_arch=_common_artifacts.gpu_arch(ctx.device_id),
+        compile_config_digest=envs.MX_ARTIFACT_COMPILE_CONFIG_DIGEST,
     )
     _set_extra_if_present(
         identity,
@@ -327,6 +335,7 @@ def _cute_dsl_cache_identity(ctx: LoadContext) -> p2p_pb2.SourceIdentity:
         backend_framework=p2p_pb2.BACKEND_FRAMEWORK_SGLANG,
         cuda_version=torch.version.cuda or "",
         gpu_arch=_common_artifacts.gpu_arch(ctx.device_id),
+        compile_config_digest=envs.MX_ARTIFACT_COMPILE_CONFIG_DIGEST,
     )
     _set_extra_if_present(
         identity,
@@ -344,6 +353,7 @@ def _flashinfer_cache_identity(ctx: LoadContext) -> p2p_pb2.SourceIdentity:
         torch_version=torch.__version__,
         cuda_version=torch.version.cuda or "",
         gpu_arch=_common_artifacts.gpu_arch(ctx.device_id),
+        compile_config_digest=envs.MX_ARTIFACT_COMPILE_CONFIG_DIGEST,
     )
     _set_extra_if_present(
         identity,
@@ -366,10 +376,11 @@ def _sglang_artifact_ready_fn(
     source_roots: tuple[ArtifactCacheRoot, ...],
     ctx: LoadContext | None = None,
 ):
-    return _common_artifacts.artifact_ready_fn(
-        source_roots,
-        lambda: _sglang_health_ready(ctx),
-    )
+    if envs.MX_ARTIFACT_READY_URL.strip():
+        ready_fn = lambda: _sglang_health_ready(ctx)
+    else:
+        ready_fn = startup.gate.is_ready
+    return _common_artifacts.artifact_ready_fn(source_roots, ready_fn)
 
 
 
@@ -382,17 +393,9 @@ def _sglang_health_ready(ctx: LoadContext | None = None) -> bool:
 
 
 def _sglang_health_url(ctx: LoadContext | None = None) -> str:
-    configured = envs.MX_ARTIFACT_READY_URL
-    default_url = getattr(ctx, "artifact_ready_url", None)
-    local_dummy = getattr(ctx, "artifact_ready_local", False)
-    if not default_url and not configured.strip():
-        readiness = sglang_server_readiness()
-        default_url, local_dummy = readiness.url, readiness.local_dummy
-    if not configured.strip() and default_url and local_dummy:
-        return default_url
     return _common_artifacts.resolve_health_url(
-        configured,
-        default_url or _DEFAULT_READY_URL,
+        envs.MX_ARTIFACT_READY_URL,
+        _DEFAULT_READY_URL,
         getattr(ctx, "head_addr", None),
     )
 

@@ -140,11 +140,12 @@ python -m sglang.launch_server \
 
 The first replica attempts ModelStreamer when no compatible P2P source is ready. Later replicas prefer P2P RDMA from a serving peer. `MX_MODEL_URI` also accepts `gs://` and `az://` URIs or an absolute local path. `MX_MS_DISTRIBUTED=1` divides reads across CUDA tensor-parallel ranks when TP > 1 and is ignored for TP=1.
 
-Cache-artifact publication waits for SGLang's health endpoint after warmup
-and CUDA graph capture. Readiness follows the resolved HTTP host and port (default
-`http://127.0.0.1:30000/health`), including `--config` and `--port` settings.
-`MX_ARTIFACT_READY_URL` overrides that URL and also opts weight-source
-publication into the HTTP health gate.
+Cache-artifact publication uses SGLang's native scheduler startup hook after
+initialization and graph capture, followed by cache settling. Unset, empty, or
+whitespace-only `MX_ARTIFACT_READY_URL` selects this hook; an explicit URL selects
+HTTP readiness and also opts weight-source publication into the health gate.
+Include `modelexpress` when `SGLANG_PLUGINS` is configured. Older SGLang versions
+without native hooks require an explicit readiness URL.
 
 Set `MX_ARTIFACT_TRANSFER=1` with the `nixl` transport to transfer compatible
 JIT cache artifacts before SGLang initializes the model. The source publishes
